@@ -15,3 +15,7 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[dev-dependencies]
+http = "1"
+tower = { version = "0.5", features = ["util"] }

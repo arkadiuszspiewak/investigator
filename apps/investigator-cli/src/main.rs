@@ -243,10 +243,13 @@ fn print_answer(investigation: &Investigation, shown: usize) -> Result<(), AppEr
         .as_ref()
         .ok_or(AppError::MissingCompletedStatus)?;
     let answer = if shown == 0 {
-        status.result.as_deref().unwrap_or("Investigation failed")
+        status.result.as_deref()
     } else {
-        &status.answers[shown - 1].result
+        status.answers.get(shown - 1).map(|a| a.result.as_str())
     };
+    let answer = answer
+        .or(status.message.as_deref())
+        .unwrap_or("Investigation failed");
     println!("\n{answer}");
     Ok(())
 }
@@ -292,9 +295,8 @@ mod tests {
         assert_eq!(config.namespace, "default");
     }
 
-    #[test]
-    fn completed_existing_investigation_is_ready_for_a_follow_up() {
-        let investigation = Investigation::new(
+    fn investigation_with_follow_up() -> Investigation {
+        Investigation::new(
             "existing",
             InvestigationSpec {
                 query: "initial".into(),
@@ -303,8 +305,24 @@ mod tests {
                     query: "follow-up".into(),
                 }],
             },
-        );
-        let mut investigation = investigation;
+        )
+    }
+
+    #[test]
+    fn failed_follow_up_can_be_printed_without_an_answer() {
+        let mut investigation = investigation_with_follow_up();
+        investigation.status = Some(InvestigationStatus {
+            phase: Some("Failed".into()),
+            result: Some("initial answer".into()),
+            message: Some("Agent completed without a result".into()),
+            ..Default::default()
+        });
+        print_answer(&investigation, 1).unwrap();
+    }
+
+    #[test]
+    fn completed_existing_investigation_is_ready_for_a_follow_up() {
+        let mut investigation = investigation_with_follow_up();
         investigation.status = Some(InvestigationStatus {
             phase: Some("Succeeded".into()),
             result: Some("initial answer".into()),

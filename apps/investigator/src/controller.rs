@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use futures::StreamExt;
 use k8s_openapi::api::{
-    batch::v1::Job,
+    batch::v1::{Job, JobCondition},
     core::v1::{
         Affinity, Container, EmptyDirVolumeSource, EnvVar, EnvVarSource, KeyToPath, Pod, PodSpec,
         PodTemplateSpec, SecretKeySelector, SecretVolumeSource, Toleration, Volume, VolumeMount,
@@ -10,7 +10,7 @@ use k8s_openapi::api::{
 };
 use kube::{
     Api, Client, Resource, ResourceExt,
-    api::{DeleteParams, ListParams, ObjectMeta, Patch, PatchParams, PostParams},
+    api::{DeleteParams, ListParams, ObjectMeta, Patch, PatchParams, PostParams, Preconditions},
     runtime::{
         controller::{Action, Controller},
         watcher,
@@ -282,76 +282,134 @@ async fn reconcile(
         .ok_or(ReconcileError::MissingNamespace)?;
     let previous = investigation.status.clone().unwrap_or_default();
     let turn = next_turn(&investigation, &previous);
-    if turn.is_none() {
+    let jobs = Api::<Job>::namespaced(context.client.clone(), &namespace);
+
+    // Only clean up turns observed in persisted status. This also covers a restart
+    // between saving an answer and deleting the Job, and Jobs from older versions.
+    if matches!(previous.phase.as_deref(), Some("Succeeded" | "Failed")) {
+        let failed = previous.phase.as_deref() == Some("Failed");
+        let finished_count = match turn {
+            Some(next) => next + usize::from(failed), // a failed turn has no answer
+            None => investigation.spec.questions.len() + 1,
+        };
+        for index in 0..finished_count {
+            cleanup_job(&jobs, &investigation, &job_name(&investigation, index)).await?;
+        }
+        if failed {
+            return Ok(Action::await_change());
+        }
+    }
+
+    let Some(turn) = turn else {
         let status = InvestigationStatus {
             phase: Some("Succeeded".to_owned()),
             observed_generation: investigation.metadata.generation,
             ..previous
         };
         patch_status(&context.client, &namespace, &investigation, status).await?;
-        return Ok(Action::requeue(Duration::from_secs(30)));
-    }
-    let turn = turn.unwrap();
-    let job_name = if turn == 0 {
-        format!("{}-agent", investigation.name_any())
-    } else {
-        format!("{}-agent-q{turn}", investigation.name_any())
+        return Ok(Action::await_change());
     };
-    let jobs = Api::<Job>::namespaced(context.client.clone(), &namespace);
-
+    let job_name = job_name(&investigation, turn);
     let existing_job = jobs.get_opt(&job_name).await?;
     if let Some(job) = existing_job.as_ref()
         && !job_is_owned_by(job, &investigation)
     {
-        jobs.delete(&job_name, &DeleteParams::default()).await?;
-        return Ok(Action::requeue(Duration::from_secs(1)));
+        tracing::warn!(event = "agent_job_name_conflict", %namespace, %job_name);
+        return Ok(Action::requeue(Duration::from_secs(30)));
     }
 
-    let phase = match existing_job {
-        Some(job) if job.status.as_ref().and_then(|s| s.succeeded).unwrap_or(0) > 0 => "Succeeded",
-        Some(job) if job.status.as_ref().and_then(|s| s.failed).unwrap_or(0) > 0 => "Failed",
-        Some(_) => "Running",
-        None => {
+    let mut status = InvestigationStatus {
+        job_name: Some(job_name.clone()),
+        observed_generation: investigation.metadata.generation,
+        result: previous.result,
+        answers: previous.answers,
+        ..Default::default()
+    };
+    let phase = match existing_job.as_ref().and_then(terminal_condition) {
+        None if existing_job.is_none() => {
             jobs.create(
                 &PostParams::default(),
                 &agent_job(
                     &investigation,
-                    job_name.clone(),
-                    conversation_prompt(&investigation, &previous, turn),
+                    job_name,
+                    conversation_prompt(&investigation, &status, turn),
                     &context.agent_job,
                 )?,
             )
             .await?;
             "Pending"
         }
-    };
-    let completed_result = if matches!(phase, "Succeeded" | "Failed") {
-        agent_result(&context.client, &namespace, &job_name).await?
-    } else {
-        None
-    };
-
-    let mut status = InvestigationStatus {
-        phase: Some(phase.to_owned()),
-        job_name: Some(job_name),
-        message: None,
-        result: previous.result,
-        answers: previous.answers,
-        observed_generation: investigation.metadata.generation,
-    };
-    if phase == "Succeeded" {
-        if turn == 0 {
-            status.result = completed_result;
-        } else if let Some(result) = completed_result {
-            status.answers.push(InvestigationAnswer {
-                question_id: investigation.spec.questions[turn - 1].id.clone(),
-                result,
-            });
+        None => "Running",
+        Some(condition) if condition.type_ == "Failed" => {
+            status.message = condition.message.clone();
+            "Failed"
         }
-    }
+        Some(_) => match agent_result(&context.client, &namespace, &job_name).await? {
+            Some(result) => {
+                if turn == 0 {
+                    status.result = Some(result);
+                } else {
+                    status.answers.push(InvestigationAnswer {
+                        question_id: investigation.spec.questions[turn - 1].id.clone(),
+                        result,
+                    });
+                }
+                "Succeeded"
+            }
+            None => {
+                status.message = Some("Agent completed without a result".to_owned());
+                "Failed"
+            }
+        },
+    };
+    status.phase = Some(phase.to_owned());
     patch_status(&context.client, &namespace, &investigation, status).await?;
 
     Ok(Action::requeue(Duration::from_secs(10)))
+}
+
+fn job_name(investigation: &Investigation, turn: usize) -> String {
+    if turn == 0 {
+        format!("{}-agent", investigation.name_any())
+    } else {
+        format!("{}-agent-q{turn}", investigation.name_any())
+    }
+}
+
+fn terminal_condition(job: &Job) -> Option<&JobCondition> {
+    job.status
+        .as_ref()?
+        .conditions
+        .as_ref()?
+        .iter()
+        .find(|condition| {
+            condition.status == "True" && matches!(condition.type_.as_str(), "Complete" | "Failed")
+        })
+}
+
+async fn cleanup_job(
+    jobs: &Api<Job>,
+    investigation: &Investigation,
+    name: &str,
+) -> Result<(), ReconcileError> {
+    let Some(job) = jobs.get_opt(name).await? else {
+        return Ok(());
+    };
+    if !job_is_owned_by(&job, investigation)
+        || terminal_condition(&job).is_none()
+        || job.metadata.deletion_timestamp.is_some()
+    {
+        return Ok(());
+    }
+    let params = DeleteParams::background().preconditions(Preconditions {
+        uid: job.metadata.uid,
+        ..Default::default()
+    });
+    match jobs.delete(name, &params).await {
+        Ok(_) => Ok(()),
+        Err(kube::Error::Api(status)) if status.is_not_found() => Ok(()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 async fn patch_status(
@@ -445,7 +503,11 @@ fn job_is_owned_by(job: &Job, investigation: &Investigation) -> bool {
         job.metadata
             .owner_references
             .as_ref()
-            .is_some_and(|owners| owners.iter().any(|owner| owner.uid == *uid))
+            .is_some_and(|owners| {
+                owners
+                    .iter()
+                    .any(|owner| owner.controller == Some(true) && owner.uid == *uid)
+            })
     })
 }
 
@@ -739,6 +801,9 @@ fn error_policy(_: Arc<Investigation>, error: &ReconcileError, _: Arc<Context>) 
     );
     Action::requeue(Duration::from_secs(30))
 }
+
+#[cfg(test)]
+mod cleanup_tests;
 
 #[cfg(test)]
 mod tests {

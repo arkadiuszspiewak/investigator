@@ -1144,6 +1144,7 @@ name = "investigator"
 version = "1.1.0"
 dependencies = [
  "futures",
+ "http",
  "k8s-openapi",
  "kube",
  "schemars",
@@ -1151,6 +1152,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tokio",
+ "tower",
  "tracing",
  "tracing-subscriber",
 ]
