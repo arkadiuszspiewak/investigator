@@ -1141,7 +1141,7 @@ dependencies = [
 
 [[package]]
 name = "investigator"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "futures",
  "http",
@@ -1159,7 +1159,7 @@ dependencies = [
 
 [[package]]
 name = "investigator-alerts"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "axum",
  "clap",
@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "investigator-cli"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "clap",
  "investigator",

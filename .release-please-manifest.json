@@ -1,7 +1,7 @@
 {
-  "apps/investigator": "1.1.0",
-  "apps/investigator-cli": "0.3.4",
-  "apps/investigator-alerts": "0.4.4",
+  "apps/investigator": "1.1.1",
+  "apps/investigator-cli": "0.3.5",
+  "apps/investigator-alerts": "0.4.5",
   "servers/kubernetes-mcp": "0.5.0",
   "servers/prometheus-mcp": "0.1.1",
   "servers/alertmanager-mcp": "0.1.1",
