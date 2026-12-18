@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/arkadiuszspiewak/investigator/compare/investigator-v1.1.0...investigator-v1.1.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* clean up finished investigation jobs and their pods ([#23](https://github.com/arkadiuszspiewak/investigator/issues/23)) ([3acb033](https://github.com/arkadiuszspiewak/investigator/commit/3acb0334a67ea446e1c163a69a93b457f63a7e0f))
+
 ## [1.1.0](https://github.com/arkadiuszspiewak/investigator/compare/investigator-v1.0.0...investigator-v1.1.0) (2026-08-18)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.5](https://github.com/arkadiuszspiewak/investigator/compare/investigator-cli-v0.3.4...investigator-cli-v0.3.5) (2026-12-18)
+
+
+### Bug Fixes
+
+* clean up finished investigation jobs and their pods ([#23](https://github.com/arkadiuszspiewak/investigator/issues/23)) ([3acb033](https://github.com/arkadiuszspiewak/investigator/commit/3acb0334a67ea446e1c163a69a93b457f63a7e0f))
+
 ## [0.3.4](https://github.com/arkadiuszspiewak/investigator/compare/investigator-cli-v0.3.3...investigator-cli-v0.3.4) (2026-08-18)
 
 ## [0.3.3](https://github.com/arkadiuszspiewak/investigator/compare/investigator-cli-v0.3.2...investigator-cli-v0.3.3) (2026-08-17)
