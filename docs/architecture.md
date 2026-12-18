@@ -38,8 +38,8 @@ Alertmanager ─> investigator-alerts ─┘                                  �
 The initial prompt remains `spec.query`. Clients append stable `{id, query}`
 items to `spec.questions`; they never rewrite earlier turns. The controller
 answers the first unanswered item, includes prior question/answer pairs as
-context, and appends `{questionId, result}` to `status.answers`. Separate owned
-Jobs (`-agent`, then `-agent-qN`) preserve auditability and retry isolation.
+context, and appends `{questionId, result}` to `status.answers`. Each turn has
+its own Job (`-agent`, then `-agent-qN`).
 
 ## Adding an MCP server
 
@@ -51,10 +51,15 @@ change is required.
 
 ## Lifecycle and security
 
-The controller creates one owned Job per conversation turn, observes completion or failure,
-and publishes status. A production iteration should add explicit re-run and
-cancellation semantics, finalizers, conditions/timestamps, result persistence,
-timeouts, resource limits, and admission validation.
+The controller saves each answer or failure in Investigation status before
+deleting the finished Job with background propagation. Kubernetes then removes
+the Job's Pods. A Job that completes without an agent result counts as a failure.
+Failed turns stay failed after cleanup. When the controller restarts, it also
+checks for finished Jobs left over from earlier turns.
+
+A production iteration should add explicit re-run and cancellation semantics,
+finalizers, conditions/timestamps, result persistence, timeouts, resource limits,
+and admission validation.
 
 The controller, MCP servers, and agent Jobs must use separate identities. The
 controller manages Investigations and Jobs. Each MCP server gets only its
